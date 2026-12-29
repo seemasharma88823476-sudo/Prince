@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>P and N Realistic Game - Stage 2</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, -apple-system, sans-serif; }
+    #status {
+      position: fixed; top: 12px; left: 12px; z-index: 20;
+      color: #eee; font-size: 12px; line-height: 1.4;
+      background: rgba(0,0,0,0.55); padding: 6px 10px; border-radius: 6px;
+      backdrop-filter: blur(4px);
+    }
+    #hud {
+      position: fixed; top: 12px; right: 12px; z-index: 20;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+    }
+    #speedo {
+      color: #fff; background: rgba(0,0,0,0.6); border: 1px solid rgba(255,255,255,0.18);
+      padding: 8px 14px; border-radius: 10px; backdrop-filter: blur(6px);
+      text-align: right; min-width: 96px;
+    }
+    #speedVal { font-size: 28px; font-weight: 700; line-height: 1; letter-spacing: -0.5px; }
+    #speedUnit { font-size: 10px; opacity: 0.75; letter-spacing: 1px; margin-top: 2px; }
+    #controls {
+      position: fixed; inset: 0; z-index: 15; pointer-events: none;
+    }
+    .ctrl-group {
+      position: fixed; bottom: 20px; display: flex; gap: 12px; align-items: flex-end; pointer-events: auto;
+    }
+    #left-controls { left: 18px; }
+    #right-controls { right: 18px; }
+    .btn {
+      width: 64px; height: 64px; border-radius: 50%;
+      background: rgba(15, 18, 22, 0.55);
+      border: 1.5px solid rgba(255, 255, 255, 0.3);
+      backdrop-filter: blur(6px);
+      display: flex; align-items: center; justify-content: center;
+      color: #fff; touch-action: none;
+      transition: transform 0.06s ease, background 0.08s ease, border-color 0.08s ease;
+    }
+    .btn.active {
+      background: rgba(255, 102, 0, 0.75);
+      border-color: #fff;
+      transform: scale(0.93);
+    }
+    .btn-tall {
+      height: 82px; border-radius: 18px; width: 64px;
+    }
+    .btn-handbrake {
+      width: 52px; height: 52px; border-color: rgba(255, 70, 70, 0.6);
+    }
+    .btn-handbrake.active {
+      background: rgba(230, 45, 45, 0.85);
+    }
+    svg { width: 28px; height: 28px; pointer-events: none; }
+    .btn-handbrake svg { width: 22px; height: 22px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="status">Loading HDR &amp; Car...</div>
+  <div id="hud">
+    <div id="speedo">
+      <div id="speedVal">0</div>
+      <div id="speedUnit">KM/H</div>
+    </div>
+  </div>
+
+  <!-- Custom SVG Mobile Touch Controls -->
+  <div id="controls">
+    <div id="left-controls" class="ctrl-group">
+      <button id="btnLeft" class="btn" aria-label="Steer Left">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 18l-6-6 6-6"/>
+        </svg>
+      </button>
+      <button id="btnRight" class="btn" aria-label="Steer Right">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18l6-6-6-6"/>
+        </svg>
+      </button>
+    </div>
+
+    <div id="right-controls" class="ctrl-group">
+      <button id="btnHandbrake" class="btn btn-handbrake" aria-label="Handbrake">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M10 15V9h2.6a1.9 1.9 0 0 1 0 3.8H10"/>
+        </svg>
+      </button>
+      <button id="btnBrake" class="btn btn-tall" aria-label="Brake / Reverse">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 5v14M6 13l6 6 6-6"/>
+        </svg>
+      </button>
+      <button id="btnGas" class="btn btn-tall" aria-label="Accelerate">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 19V5M6 11l6-6 6 6"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    const statusEl = document.getElementById('status');
+    const speedValEl = document.getElementById('speedVal');
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x282430, 0.0028);
+
+    const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 600);
+    camera.position.set(0, 2.2, 6.2);
+
+    const sun = new THREE.DirectionalLight(0xfff1dc, 2.2);
+    sun.position.set(20, 30, 15);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 120;
+    const sBound = 28;
+    sun.shadow.camera.left = -sBound;
+    sun.shadow.camera.right = sBound;
+    sun.shadow.camera.top = sBound;
+    sun.shadow.camera.bottom = -sBound;
+    scene.add(sun);
+    scene.add(sun.target);
+
+    // Asphalt ground with subtle procedural grid/road markings so speed is clearly visible
+    const canvas = document.createElement('canvas');
+    canvas.width = 512; canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#25272d';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(0, 0, 512, 512);
+    ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    for (let i = 0; i < 600; i++) {
+      ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+    }
+    const groundTex = new THREE.CanvasTexture(canvas);
+    groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping;
+    groundTex.repeat.set(90, 90);
+    groundTex.anisotropy = 4;
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(1200, 1200),
+      new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.88, metalness: 0.05 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Load HDRI environment
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const hdrTex = await new HDRLoader().loadAsync('./sky.hdr');
+      const envRT = pmrem.fromEquirectangular(hdrTex);
+      scene.environment = envRT.texture;
+      scene.background = envRT.texture;
+      hdrTex.dispose();
+      pmrem.dispose();
+    } catch (e) {
+      console.warn('HDR load issue:', e);
+    }
+
+    // Car hierarchy: carRoot moves/rotates on the road, carBody tilts for weight transfer
+    const carRoot = new THREE.Group();
+    const carBody = new THREE.Group();
+    carRoot.add(carBody);
+    scene.add(carRoot);
+
+    let carLoaded = false;
+    new GLTFLoader().load(
+      './car.glb',
+      (gltf) => {
+        const model = gltf.scene;
+        model.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+          }
+        });
+        const box = new THREE.Box3().setFromObject(model);
+        const size = box.getSize(new THREE.Vector3());
+        const maxDim = Math.max(size.x, size.y, size.z) || 1;
+        model.scale.setScalar(4.4 / maxDim);
+        box.setFromObject(model);
+        model.position.y -= box.min.y;
+        carBody.add(model);
+        carLoaded = true;
+        statusEl.textContent = 'Ready — Drive!';
+        setTimeout(() => { statusEl.style.opacity = '0.6'; }, 2500);
+      },
+      (xhr) => {
+        if (xhr.total) {
+          statusEl.textContent = `Loading Car... ${Math.round((xhr.loaded / xhr.total) * 100)}%`;
+        }
+      },
+      (err) => {
+        console.error(err);
+        statusEl.textContent = 'Failed to load car.glb';
+      }
+    );
+
+    // Input state (touch + keyboard)
+    const input = { left: false, right: false, gas: false, brake: false, handbrake: false };
+
+    function bindBtn(id, key) {
+      const el = document.getElementById(id);
+      const on = (e) => { e.preventDefault(); input[key] = true; el.classList.add('active'); };
+      const off = (e) => { e.preventDefault(); input[key] = false; el.classList.remove('active'); };
+      el.addEventListener('pointerdown', on);
+      el.addEventListener('pointerup', off);
+      el.addEventListener('pointercancel', off);
+      el.addEventListener('pointerleave', off);
+    }
+    bindBtn('btnLeft', 'left');
+    bindBtn('btnRight', 'right');
+    bindBtn('btnGas', 'gas');
+    bindBtn('btnBrake', 'brake');
+    bindBtn('btnHandbrake', 'handbrake');
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') input.gas = true;
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') input.brake = true;
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') input.left = true;
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') input.right = true;
+      if (e.code === 'Space') input.handbrake = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') input.gas = false;
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') input.brake = false;
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') input.left = false;
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') input.right = false;
+      if (e.code === 'Space') input.handbrake = false;
+    });
+
+    // Driving physics state
+    let speed = 0;         // m/s
+    let heading = 0;       // radians
+    let steerAngle = 0;    // smoothed steering input (-1..1)
+    let pitch = 0;         // squat/dive
+    let roll = 0;          // body roll
+    const maxSpeed = 68;   // ~245 km/h
+    const maxReverse = -14;
+    const camPos = new THREE.Vector3(0, 2.5, 6.8);
+    const camLook = new THREE.Vector3();
+    const clock = new THREE.Clock();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    (function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      const prevSpeed = speed;
+      let accel = 0;
+
+      if (input.gas) accel += 24;
+      if (input.brake) {
+        if (speed > 0.5) accel -= 38;
+        else accel -= 14;
+      }
+      if (input.handbrake) {
+        speed *= Math.max(0, 1 - 3.5 * dt);
+      }
+
+      // Natural rolling resistance / drag
+      if (!input.gas && !input.brake) {
+        speed *= Math.max(0, 1 - 1.15 * dt);
+      }
+      speed += accel * dt;
+      speed = Math.max(maxReverse, Math.min(maxSpeed, speed));
+      if (Math.abs(speed) < 0.08 && !input.gas && !input.brake) speed = 0;
+
+      // Steering with drift boost when handbraking
+      const steerTarget = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+      steerAngle = THREE.MathUtils.lerp(steerAngle, steerTarget, Math.min(1, dt * 8));
+
+      const speedFactor = Math.min(1, Math.abs(speed) / 8);
+      const dirSign = speed >= 0 ? 1 : -1;
+      const driftMult = input.handbrake && Math.abs(speed) > 4 ? 1.55 : 1.0;
+      heading += steerAngle * 1.9 * speedFactor * driftMult * dirSign * dt;
+
+      // Move car
+      const forwardX = Math.sin(heading);
+      const forwardZ = Math.cos(heading);
+      carRoot.position.x += forwardX * speed * dt;
+      carRoot.position.z += forwardZ * speed * dt;
+      carRoot.rotation.y = heading;
+
+      // Weight transfer (squat / dive / roll)
+      const longAccel = (speed - prevSpeed) / Math.max(dt, 0.001);
+      const targetPitch = THREE.MathUtils.clamp(-longAccel * 0.0022, -0.055, 0.055);
+      const targetRoll = THREE.MathUtils.clamp(-steerAngle * speedFactor * (input.handbrake ? 0.075 : 0.045), -0.08, 0.08);
+      pitch = THREE.MathUtils.lerp(pitch, targetPitch, Math.min(1, dt * 7));
+      roll = THREE.MathUtils.lerp(roll, targetRoll, Math.min(1, dt * 7));
+      carBody.rotation.x = pitch;
+      carBody.rotation.z = roll;
+
+      // Keep shadow camera following the car
+      sun.position.set(carRoot.position.x + 20, 30, carRoot.position.z + 15);
+      sun.target.position.copy(carRoot.position);
+
+      // Lagging chase camera + speed-based FOV
+      const idealOffset = new THREE.Vector3(
+        carRoot.position.x - forwardX * 6.8,
+        carRoot.position.y + 2.35,
+        carRoot.position.z - forwardZ * 6.8
+      );
+      camPos.lerp(idealOffset, Math.min(1, dt * 6.5));
+      camera.position.copy(camPos);
+
+      camLook.set(
+        carRoot.position.x + forwardX * 3.0,
+        carRoot.position.y + 1.05,
+        carRoot.position.z + forwardZ * 3.0
+      );
+      camera.lookAt(camLook);
+
+      const targetFov = 52 + (Math.abs(speed) / maxSpeed) * 18;
+      if (Math.abs(camera.fov - targetFov) > 0.05) {
+        camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 5));
+        camera.updateProjectionMatrix();
+      }
+
+      speedValEl.textContent = Math.round(Math.abs(speed) * 3.6);
+      renderer.render(scene, camera);
+    })();
+  </script>
+</body>
+</html>
